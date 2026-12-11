@@ -1,4 +1,4 @@
-
+```yaml
 name: Build AI Social Studio APK
 
 on:
@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: android-apk-build
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -57,20 +61,48 @@ jobs:
             exit 1
           fi
 
-          mkdir extracted
+          echo "Using project archive: $ZIP"
+
+          mkdir -p extracted
           unzip -q "$ZIP" -d extracted
 
-          test -f extracted/AI-Social-Studio-Android/settings.gradle.kts
+          if [ ! -f extracted/AI-Social-Studio-Android/settings.gradle.kts ]; then
+            echo "Android project settings.gradle.kts not found"
+            find extracted -maxdepth 3 -type f | head -100
+            exit 1
+          fi
 
-      - name: Set up Gradle
+      - name: Set up Gradle and dependency cache
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
 
-      - name: Build APK
+      - name: Build APK with retry
+        shell: bash
         run: |
           cd extracted/AI-Social-Studio-Android
-          gradle --no-daemon assembleDebug
+
+          for attempt in 1 2 3; do
+            echo "APK build attempt $attempt of 3"
+
+            if gradle --no-daemon \
+              --no-parallel \
+              --max-workers=2 \
+              --stacktrace \
+              assembleDebug; then
+              echo "APK build successful"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              WAIT=$((attempt * 60))
+              echo "Build failed. Waiting $WAIT seconds before retry..."
+              sleep "$WAIT"
+            fi
+          done
+
+          echo "APK build failed after 3 attempts"
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -78,3 +110,5 @@ jobs:
           name: AI-Social-Studio-APK
           path: extracted/AI-Social-Studio-Android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
+```
